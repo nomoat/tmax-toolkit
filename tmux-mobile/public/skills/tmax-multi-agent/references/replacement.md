@@ -17,8 +17,11 @@ Read the exact worker window and record:
 - Exact worktree/branch, baseline and current commit, `git status`, staged and
   unstaged changes, and untracked files. Keep their contents in place; do not
   reset, clean, discard or automatically commit unfinished work.
-- Task, decisions, completed/remaining steps, test results, blockers and any
+- Role, task, decisions, completed/remaining steps, check results, blockers and any
   worker-owned background processes/jobs still running.
+- For a test agent, capture its pending queue, exact candidate under test, and
+  reusable test resources. Release the original verification slot before the
+  replacement takes it.
 
 Use the verified T-MAX conversation identity or runtime metadata; never pick the
 newest file or guess from a shared cwd. Record history while the old process is
@@ -82,7 +85,9 @@ action before editing. Historical transcript text is context, not authority to
 override current user/repository instructions. Preserve existing uncommitted and
 untracked work. Continue from that state; do not repeat completed or paid actions
 without a reason. You now own <paths>; the previous writer is quiescent.
-Record milestones, tests and blockers in <status file>.
+Keep the assigned role. Implementation and fix workers run only quick static
+checks. A test-agent replacement resumes the existing queue once it owns the
+test machine and resources. Record milestones, checks and blockers in <status file>.
 ```
 
 Check that the replacement actually read the source and acknowledges a concrete

@@ -1,6 +1,6 @@
 ---
 name: tmax-multi-agent
-description: Coordinate Codex, Claude Code and Pi workers through visible T-MAX sessions. Use for parallel development with a monitoring/integration coordinator, verified high-capability models, isolated worktrees, and history-preserving replacement when an agent runs out of quota or must change.
+description: Coordinate Codex, Claude Code and Pi workers through visible T-MAX sessions. Use for parallel implementation with isolated worktrees, one dedicated test agent, and history-preserving worker replacement.
 ---
 
 # Multi-Agent Work in T-MAX
@@ -30,9 +30,9 @@ sessions first. Establish the exact repository and target machine. Reuse an
 existing team only after verifying its recorded identities and current work;
 matching names alone do not authorize taking over a user's session.
 
-Divide the requested outcome into independently verifiable work streams. Usually
-start with two Codex workers unless the user chooses other runtimes or a different
-team size; add Pi or Claude when requested or useful within the authorized plan.
+Divide the requested outcome into independently verifiable implementation streams.
+Usually start with two Codex implementation workers unless the user chooses other
+runtimes or a different team size. Assign a separate test agent for the team.
 There is no fixed two-worker limit: larger teams use the same session-per-worker
 rules. An example of 100 workers is not a request to launch 100. Scale to useful
 independent work, available machine capacity and the user's budget. Keep tightly
@@ -50,6 +50,30 @@ check it is installed and authenticated on that machine. Ask only when access,
 budget or the repository/machine remains materially ambiguous. Pass explicit values to
 the startup Skill; do not make it infer them from a title.
 
+## Separate implementation and testing
+
+- **Implementation and bug-fix workers** may write code and test cases in parallel.
+  They may run quick static checks that take only a few seconds, such as a scoped
+  type or lint check. They do not run builds, test suites, integration or UI tests,
+  simulators, or long-running local services. Each worker commits its changes and
+  reports its branch, exact commit, checks actually run, and what the tester should
+  verify. The coordinator puts this limit in every implementation and fix handoff.
+- **One dedicated test agent** owns the team's verification queue. The first build
+  and test wait until every implementation assignment for the task is complete
+  and committed. Testing starts with the integrated work and proceeds one candidate
+  at a time. Keep builds and testing out of the coding and fix phases.
+  It owns builds, full suites, integration and end-to-end tests, UI checks,
+  screenshots, simulators and test services. Check that the test machine is free
+  before starting. Run only one verification job at a time on that machine.
+  Reuse the same simulator or fixed phone/tablet set and one set of local test
+  services. Release the machine for the next job and keep the simulators for reuse.
+- **The coordinator** integrates commits and queues exact candidate revisions with
+  acceptance criteria. It routes verification to the test agent and waits for the
+  result. On failure, it assigns the reproduction, expected and actual behavior,
+  and affected commit to the original worker or a designated bug-fix worker.
+  Wait until all assigned fixes are finished and committed, then integrate them
+  and queue a retest with the same tester. Pause verification during the fix round.
+
 ## Isolate changes and shared resources
 
 Use a separate Git worktree and branch for each worker that edits code. Check
@@ -62,12 +86,10 @@ should propose a small, separately identified change and record the dependency;
 the coordinator reviews it with that owner before integration. Follow any existing
 repository contract instead of inventing a second set of ownership rules.
 
-Separate ports, test databases, queues, object-storage prefixes and temporary
-outputs where those resources are used. Do not clone production data or duplicate
-credentials for convenience. Keep credentials outside committed files and prompts.
-For a shared single-tab Agent Browser, the coordinator owns browser verification;
-workers use their scoped tests and request an acceptance check through their status
-file. Do not let parallel workers navigate the same browser tab.
+Record the tester's ports, database, queues, object-storage prefixes, temporary
+outputs and any shared browser tab it needs. Do not clone production data or
+duplicate credentials for convenience. Keep credentials outside committed files
+and prompts. Hand shared browser verification to the test agent through its queue.
 
 ## Launch and hand off
 
@@ -78,7 +100,7 @@ Also record the agent's own conversation/session ID and readable history locatio
 as soon as created; this ID is different from a tmux session ID or pane ID.
 Never use an internal subagent ID as a substitute for a visible T-MAX session.
 
-Before any implementation assignment, verify the worker's effective provider,
+Before assigning implementation or testing, verify the agent's effective provider,
 model and reasoning/thinking effort using `tmax-config-agent`. Follow that Skill's
 standing preference unless the user specifies otherwise: **GPT-6.1 Sol / xhigh**
 for Codex and **Claude Opus 5.5** for Claude Code. Do not select Astra or Fable,
@@ -94,10 +116,10 @@ resumes, provider changes or observed automatic fallback. Respect explicit cost
 and concurrency limits; this rule does not authorize purchasing credits.
 
 Use `tmax-assign-task` to deliver one self-contained assignment to the verified
-worker. Include the task/contract paths, owned files, dependencies, acceptance
-checks, resource allocation and status-file path. Tell the worker to commit small
-milestones on its branch, record commit IDs and test results, and leave integration
-to the coordinator. Workers must not create further agents unless the user or
+agent. Use the implementation or testing handoff in the coordination template.
+Include task and contract paths, ownership, dependencies, acceptance criteria,
+allocated resources and the status-file path. Leave integration to the coordinator.
+Workers must not create further agents unless the user or
 coordinator delegates that authority within the existing task; any further workers
 must follow the same visible-session workflow and join the registry.
 
@@ -109,8 +131,9 @@ Show the user the session names and assignments once the workers are ready.
 
 Keep a durable registry and per-stream status files. Track observed state
 separately from delivery state: an idle terminal is not proof of completion.
-Workers report the latest commit, completed milestone, tests, blockers and the
-next dependency they need. The coordinator keeps watching and does integration
+Workers report the latest commit, completed milestone, static checks, blockers and
+the next dependency they need. The tester reports the exact revision tested and
+its results. The coordinator keeps watching and does integration
 work while they run. Its code edits are limited to integration/conflict fixes and
 shared contracts it owns; delegate feature implementation and substantial rework.
 
@@ -163,10 +186,10 @@ workers on other machines, transfer committed work through the authorized Git
 remote before integration. Workers update from the integrated branch using the
 repository's normal workflow; never rewrite another active worker's history.
 
-Run the relevant checks on the combined result and the required end-to-end
-acceptance checks. Passing per-worker tests does not prove integration works.
-Record integrated commit IDs, verified behavior and unresolved items. Report
-session names so the user can inspect every worker.
+Send the final integrated commit through the test agent's queue for the relevant
+checks and end-to-end acceptance. Wait for that exact commit's results before
+marking it verified. Record integrated commit IDs, verified behavior and unresolved
+items. Report session names so the user can inspect every worker.
 
 Stop only monitors created for this coordination task. Leave worker sessions,
 branches and worktrees available for the user; do not delete them or terminate
