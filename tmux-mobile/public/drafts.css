@@ -354,6 +354,48 @@ form button[type="submit"],
   background: var(--paper-surface, #fcf8ee);
   flex: 1;
 }
+.answer-review {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px clamp(12px, 2vw, 28px);
+  background: var(--paper-surface, #fcf8ee);
+  border-top: 1px solid var(--paper-line, #d4c7ab);
+}
+.document:has(.answer-review:not([hidden])) {
+  height: calc(100dvh - var(--draft-topbar-height, 64px));
+}
+.document:has(.answer-review:not([hidden])) #canvas {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+.answer-preview {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-height: clamp(64px, 18dvh, 148px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.answer-preview p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.answer-preview :empty { display: none; }
+.answer-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.answer-actions button { min-height: var(--draft-control-size, 44px); }
+#saveAnswer {
+  background: var(--paper-accent, #264d3d);
+  color: var(--paper-on-accent, #fcf8ee);
+  border-color: transparent;
+}
 #status {
   font-size: 13px;
   margin: 0;

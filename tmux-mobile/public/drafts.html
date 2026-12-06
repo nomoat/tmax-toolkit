@@ -169,6 +169,17 @@
           referrerpolicy="no-referrer"
           hidden
         ></iframe>
+        <section id="answerReview" class="answer-review" aria-label="Draft answer" hidden>
+          <div class="answer-preview">
+            <strong id="answerQuestion"></strong>
+            <p id="answerPreview"></p>
+            <p id="answerStatus" role="status"></p>
+          </div>
+          <div class="answer-actions">
+            <button id="saveAnswer" type="button" aria-describedby="answerQuestion answerPreview" hidden>Add as comment</button>
+            <button id="dismissAnswer" type="button">Dismiss</button>
+          </div>
+        </section>
       </section>
       <aside id="feedback" class="feedback" hidden>
         <div class="feedback-heading">

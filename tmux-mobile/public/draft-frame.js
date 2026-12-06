@@ -37,6 +37,10 @@
   }
   const post = (data) =>
     parent.postMessage({ source: "tmax-draft", ...data }, "*");
+  const questionSelector = "fieldset[data-tmax-question]";
+  const questionAnchors = new WeakMap();
+  const draftContext = new URLSearchParams(location.search);
+  let questionsEnabled = false;
   function annotate() {
     const ranges = [],
       states = [];
@@ -50,11 +54,8 @@
       CSS.highlights.set("draft-comments", new Highlight(...ranges));
     post({ type: "anchors", states });
   }
-  document.addEventListener("selectionchange", () => {
-    const selection = getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed) return;
-    const range = selection.getRangeAt(0),
-      nodes = visibleNodes();
+  function anchorForRange(range) {
+    const nodes = visibleNodes();
     let text = "",
       start = -1,
       end = -1;
@@ -69,20 +70,60 @@
       }
       text += n.nodeValue;
     }
-    if (start < 0 || end <= start || end - start > 12000) return;
-    post({
-      type: "selection",
-      anchor: {
-        quote: text.slice(start, end),
-        prefix: text.slice(Math.max(0, start - 80), start),
-        suffix: text.slice(end, end + 80),
-      },
-    });
+    if (start < 0 || end <= start || end - start > 12000) return null;
+    return {
+      quote: text.slice(start, end),
+      prefix: text.slice(Math.max(0, start - 80), start),
+      suffix: text.slice(end, end + 80),
+    };
+  }
+  document.addEventListener("selectionchange", () => {
+    const selection = getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const anchor = anchorForRange(selection.getRangeAt(0));
+    if (anchor) post({ type: "selection", anchor });
   });
+  function previewAnswer(event) {
+    if (!questionsEnabled || !event.target.matches("input, select, textarea")) return;
+    const question = event.target.closest(questionSelector);
+    if (!question) return;
+    const fields = question.querySelectorAll(
+      'input:is([type="radio"], [type="checkbox"])[value]:checked:enabled, select:enabled, textarea:enabled',
+    );
+    const text = [...fields].flatMap((field) =>
+      field instanceof HTMLSelectElement
+        ? [...field.selectedOptions].filter((option) => !option.matches(":disabled")).map((option) => option.value.trim())
+        : [field.value.trim()],
+    ).filter(Boolean).join("\n");
+    let anchor = questionAnchors.get(question);
+    const legend = question.querySelector(":scope > legend");
+    if (text && !anchor && legend) {
+      const range = document.createRange();
+      range.selectNodeContents(legend);
+      anchor = anchorForRange(range);
+      if (anchor) questionAnchors.set(question, anchor);
+    }
+    post({
+      type: "answer-preview",
+      draftId: draftContext.get("id"),
+      version: Number(draftContext.get("version")),
+      questionId: question.dataset.tmaxQuestion,
+      anchor,
+      text,
+    });
+  }
+  document.addEventListener("input", previewAnswer);
+  document.addEventListener("focusin", previewAnswer);
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.data?.source !== "tmax-host") return;
     if (event.data.type === "clear-selection") getSelection()?.removeAllRanges();
     if (event.data.type === "comments") {
+      if (!questionsEnabled && parent !== window) {
+        questionsEnabled = true;
+        for (const question of document.querySelectorAll(questionSelector)) {
+          question.disabled = false;
+        }
+      }
       comments = event.data.comments || [];
       annotate();
     }

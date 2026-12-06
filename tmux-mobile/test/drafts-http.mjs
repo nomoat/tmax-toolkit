@@ -110,7 +110,7 @@ try {
   const file = path.join(temp, "review.html");
   await writeFile(
     file,
-    "<!doctype html><html><head><title>Private review</title></head><body><p>Full selected explanation.</p></body></html>",
+    '<!doctype html><html><head><title>Private review</title></head><body><p>Full selected explanation.</p><fieldset data-tmax-question="rollout" disabled><legend>Which rollout?</legend><label><input type="radio" name="rollout" value="One team">One team</label></fieldset></body></html>',
   );
   const client = async (...args) =>
     JSON.parse(
@@ -165,6 +165,17 @@ try {
     }),
   });
   assert.equal(saved.status, 201);
+  const answer = await call(`/api/drafts/comments?id=${first.id}`, {
+    method: "POST",
+    body: JSON.stringify({
+      version: 1,
+      text: "One team",
+      anchor: { quote: "Which rollout?", prefix: "Full selected explanation.", suffix: "One team" },
+    }),
+  });
+  assert.equal(answer.status, 201);
+  assert.equal(answer.body.comment.anchor.quote, "Which rollout?");
+  assert.equal(answer.body.comment.text, "One team");
   const overall = await call(`/api/drafts/comments?id=${first.id}`, {
     method: "POST",
     body: JSON.stringify({ version: 1, text: "Simplify the whole draft", anchor: null }),
@@ -174,13 +185,14 @@ try {
   assert.equal(overall.body.comment.anchor, null);
   const feedback = await client("comments", "--id", first.id);
   assert.equal(feedback.comments[0].text, "Please explain this");
-  assert.equal(feedback.comments[1].text, "Simplify the whole draft");
-  assert.equal(feedback.comments[1].anchor, null);
+  assert.equal(feedback.comments.find((comment) => comment.id === answer.body.comment.id).text, "One team");
+  assert.equal(feedback.comments.find((comment) => comment.id === overall.body.comment.id).anchor, null);
   const prompt = await call(`/api/drafts/prompt?id=${first.id}`, {
     method: "POST",
     body: JSON.stringify({ send: false }),
   });
   assert.match(prompt.body.prompt, /Please explain this/);
+  assert.match(prompt.body.prompt, /Selected text: "Which rollout\?"\nComment: One team/);
   assert.match(prompt.body.prompt, /Overall comment \(whole draft\)/);
   assert.match(prompt.body.prompt, /Simplify the whole draft/);
   assert.ok(prompt.body.prompt.includes(file));
@@ -210,7 +222,10 @@ try {
     { headers: { cookie } },
   );
   assert.equal(historical.status, 200);
-  assert.match(await historical.text(), /Full selected explanation/);
+  const historicalHtml = await historical.text();
+  assert.match(historicalHtml, /Full selected explanation/);
+  assert.match(historicalHtml, /data-tmax-question="rollout" disabled/);
+  assert.match(historicalHtml, /type: "answer-preview"/);
   assert.match(
     historical.headers.get("content-security-policy"),
     /sandbox allow-scripts/,

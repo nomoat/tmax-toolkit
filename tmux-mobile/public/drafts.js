@@ -85,6 +85,8 @@ let feedbackOpen = false;
 let reviseState = "idle";
 let reviseReset;
 let sharingBusy = false;
+let pendingAnswer = null;
+const savedAnswers = new Map();
 const node = (tag, text, cls) => {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -120,10 +122,44 @@ function postFrame(value) {
 function sendComments() {
   postFrame({ type: "comments", comments: detail?.comments || [] });
 }
+function showAnswer(answer, status = "") {
+  pendingAnswer = answer;
+  $("answerReview").hidden = !answer && !status;
+  $("answerQuestion").textContent = answer?.anchor.quote.trim() || "";
+  $("answerPreview").textContent = answer?.text || "";
+  $("answerStatus").textContent = status;
+  $("saveAnswer").hidden = !answer;
+}
+function previewAnswer(msg) {
+  if (!frameReady || msg.draftId !== id || msg.version !== version ||
+      typeof msg.questionId !== "string" || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(msg.questionId) ||
+      typeof msg.text !== "string") return;
+  const text = msg.text.trim();
+  if (!text || savedAnswers.get(msg.questionId) === text) {
+    if (pendingAnswer?.questionId === msg.questionId) showAnswer(null);
+    return;
+  }
+  const quote = msg.anchor?.quote;
+  if (typeof quote !== "string" || !quote.trim() || quote.length > 12000 ||
+      typeof msg.anchor.prefix !== "string" || typeof msg.anchor.suffix !== "string") return;
+  if (text.length > 4000) {
+    showAnswer(null, "Enter an answer of up to 4,000 characters.");
+    return;
+  }
+  if (pendingAnswer?.questionId === msg.questionId && pendingAnswer.text === text) return;
+  showAnswer({ questionId: msg.questionId, version, text, anchor: msg.anchor });
+}
+function saveComment({ version, anchor, text }) {
+  return request(`/api/drafts/comments?id=${id}`, {
+    method: "POST",
+    body: JSON.stringify({ version, anchor, text }),
+  });
+}
 function syncCommentForm() {
   $("selection").textContent = anchor?.quote || "Overall comment · Whole draft";
   $("clearSelection").hidden = !anchor;
   $("saveComment").disabled = busy || !version || !$("comment").value.trim();
+  $("saveAnswer").disabled = busy;
 }
 function syncReviewActions() {
   const hasFeedback = detail?.comments.some((c) => c.status === "open");
@@ -286,9 +322,9 @@ async function load({ preserveFrame = false } = {}) {
       preserveFrame &&
       version &&
       detail.draft.version !== version &&
-      $("comment").value
+      ($("comment").value || pendingAnswer)
     ) {
-      $("status").textContent = "A new version is available. Finish your comment, then refresh.";
+      $("status").textContent = "A new version is available. Finish your feedback, then refresh.";
       renderComments();
       return;
     }
@@ -317,6 +353,8 @@ async function load({ preserveFrame = false } = {}) {
     if (changed || !preserveFrame) {
       frameReady = false;
       anchor = null;
+      savedAnswers.clear();
+      showAnswer(null);
       $("canvas").src = `/api/drafts/content?id=${id}&version=${version}`;
     }
     syncCommentForm();
@@ -359,6 +397,7 @@ window.addEventListener("message", (event) => {
     frameReady = true;
     sendComments();
   }
+  if (msg.type === "answer-preview" && event.origin === "null") previewAnswer(msg);
   if (
     msg.type === "selection" &&
     typeof msg.anchor?.quote === "string" &&
@@ -392,10 +431,7 @@ $("commentForm").onsubmit = (e) => {
       text = $("comment").value;
     $("saveComment").disabled = true;
     try {
-      await request(`/api/drafts/comments?id=${id}`, {
-        method: "POST",
-        body: JSON.stringify({ version, anchor: savedAnchor, text }),
-      });
+      await saveComment({ version, anchor: savedAnchor, text });
       if ($("comment").value === text) {
         $("comment").value = "";
         if (anchor === savedAnchor) {
@@ -407,6 +443,29 @@ $("commentForm").onsubmit = (e) => {
       await reloadDetail();
     } finally {
       syncCommentForm();
+    }
+  });
+};
+$("dismissAnswer").onclick = () => showAnswer(null);
+$("saveAnswer").onclick = (event) => {
+  // A sandboxed Draft can propose an answer. Only a click in the reader can save it.
+  if (!event.isTrusted || !pendingAnswer) return;
+  const answer = pendingAnswer;
+  action(async () => {
+    $("answerStatus").textContent = "Saving…";
+    try {
+      const { comment } = await saveComment(answer);
+      savedAnswers.set(answer.questionId, answer.text);
+      detail.comments.push(comment);
+      renderComments();
+      if (pendingAnswer === answer) {
+        const restoreFocus = document.activeElement === $("saveAnswer");
+        showAnswer(null, "Answer added to comments.");
+        if (restoreFocus) $("dismissAnswer").focus();
+      }
+    } catch (error) {
+      if (pendingAnswer === answer) $("answerStatus").textContent = error.message;
+      throw error;
     }
   });
 };
@@ -503,8 +562,8 @@ $("togglePublicSharing").onclick = async () => {
   }
 };
 $("versions").onchange = () => {
-  if ($("comment").value) {
-    $("status").textContent = "Save your comment before switching versions.";
+  if ($("comment").value || pendingAnswer || busy) {
+    $("status").textContent = "Finish your feedback before switching versions.";
     $("versions").value = version;
     return;
   }
