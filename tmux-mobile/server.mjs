@@ -3639,7 +3639,9 @@ function safeEqual(actualValue, expectedValue) {
 const SESSION_COOKIE = "tmux_mobile_session";
 const OAUTH_SCOPE = "openid email profile";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
-const AGENT_TOKEN_TTL_SECONDS = 180 * 24 * 60 * 60;
+// Keep Connector credentials that were valid at the migration. Credentials
+// that had already expired still require a new device login.
+const AGENT_CREDENTIAL_MIGRATION_SECONDS = Date.parse("2026-12-08T06:55:00Z") / 1000;
 const BROWSER_HANDOFF_TTL_MS = 60 * 1000;
 const BROWSER_HANDOFF_MAX_PENDING = 1000;
 const oauthStates = new Map();
@@ -3708,11 +3710,9 @@ function signValue(value) {
 }
 
 function issueSignedToken(payload, ttlSeconds) {
-  const body = base64urlJson({
-    ...payload,
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
-  });
+  const claims = { ...payload, iat: Math.floor(Date.now() / 1000) };
+  if (payload.type !== "agent") claims.exp = claims.iat + ttlSeconds;
+  const body = base64urlJson(claims);
   return `${body}.${signValue(body)}`;
 }
 
@@ -3728,8 +3728,12 @@ function verifySignedToken(token, expectedType) {
   }
   if (payload.type !== expectedType) return null;
   if (!payload.userId || !payload.email) return null;
-  if (!Number.isFinite(payload.exp) || payload.exp < Math.floor(Date.now() / 1000)) {
-    return null;
+  if (expectedType !== "agent" || payload.exp !== undefined) {
+    const now = Math.floor(Date.now() / 1000);
+    const expiryFloor = expectedType === "agent"
+      ? Math.min(now, AGENT_CREDENTIAL_MIGRATION_SECONDS)
+      : now;
+    if (!Number.isFinite(payload.exp) || payload.exp < expiryFloor) return null;
   }
   if (!controllerTokenAllowed(ACCESS_CONTROL.privateAccess, payload, expectedType)) return null;
   return payload;
@@ -4172,11 +4176,9 @@ async function handleAuthRoute(req, res, url) {
           hd: user.hd || "",
           sub: user.sub,
         },
-        AGENT_TOKEN_TTL_SECONDS,
       ),
       sessionToken,
       user: { email: user.email, userId: user.userId, hd: user.hd || "" },
-      expiresIn: AGENT_TOKEN_TTL_SECONDS,
       sessionExpiresIn: SESSION_TTL_SECONDS,
     });
     return true;

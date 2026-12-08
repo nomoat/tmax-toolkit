@@ -26,11 +26,11 @@ assert.equal(controllerMachineAllowed(policy, {owner:user(mini.ownerEmail), agen
 for (const invalid of [null, {}, {ownerEmail:'gmail.com',existingConnectors:[]}, {ownerEmail:owner,existingConnectors:[{ownerEmail:mini.ownerEmail}]}]) assert.throws(() => readPrivateAccess(invalid));
 const temp = await mkdtemp(path.join(os.tmpdir(), 'tmax-private-access-'));
 const secret = 'private-policy-test-only', sockets = [];
-const sign = (type, email) => {
-  const body = Buffer.from(JSON.stringify({type, userId:email, email, hd:email.split('@')[1], exp:Math.floor(Date.now()/1000)+600})).toString('base64url');
+const sign = (type, email, claims = {}) => {
+  const body = Buffer.from(JSON.stringify({type, userId:email, email, hd:email.split('@')[1], exp:Math.floor(Date.now()/1000)+600, ...claims})).toString('base64url');
   return `${body}.${createHmac('sha256',secret).update(body).digest('base64url')}`;
 };
-let deviceEmail = owner, logs = '', child;
+let deviceEmail = owner, deviceAgentToken, logs = '', child;
 const google = http.createServer(async (req,res) => {
   const url = new URL(req.url, 'http://test'), chunks=[];
   for await (const chunk of req) chunks.push(chunk);
@@ -81,10 +81,18 @@ try {
     const start=await (await fetch(base+'/auth/device/start',{method:'POST'})).json();
     const poll=await fetch(base+'/auth/device/poll',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:start.id})});
     assert.equal(poll.status,allowed?200:403,`new device registration ${email}`);
-    const data=await poll.json();if(!allowed)assert.equal(data.token,undefined);
+    const data=await poll.json();
+    if(allowed) {
+      deviceAgentToken=data.token;
+      const agentClaims=JSON.parse(Buffer.from(deviceAgentToken.split('.')[0],'base64url'));
+      assert.equal(agentClaims.exp,undefined);
+      assert.equal(data.sessionExpiresIn,7*24*60*60);
+      const browserResponse=await fetch(base+'/auth/me',{headers:{authorization:`Bearer ${deviceAgentToken}`}});
+      assert.equal(browserResponse.status,401);
+    } else assert.equal(data.token,undefined);
   }
-  async function connect(email, agentId, expected) {
-    const socket=io(base,{path:AGENT_WS_PATH,transports:['websocket'],reconnection:false,forceNew:true,auth:{token:sign('agent',email)}});sockets.push(socket);
+  async function connect(email, agentId, expected, token = sign('agent',email)) {
+    const socket=io(base,{path:AGENT_WS_PATH,transports:['websocket'],reconnection:false,forceNew:true,auth:{token}});sockets.push(socket);
     await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(new Error('Socket did not settle')),3000);
       const done=fn=>{clearTimeout(timer);try{fn();resolve();}catch(e){reject(e);}};
@@ -104,7 +112,15 @@ try {
       assert.equal(response.status,401,`old connector ${email} ${route}`);
     }
   }
-  await connect(owner,otherId,'ok');await connect(mini.ownerEmail,mini.agentId,'ok');await connect(mini.ownerEmail,otherId,'machine');
+  const migration = Date.parse('2026-12-08T06:55:00Z')/1000;
+  const now = Math.floor(Date.now()/1000);
+  await connect(owner,otherId,'ok',deviceAgentToken);
+  await connect(owner,otherId,'auth',sign('agent',owner,{exp:Math.min(migration-1,now-1)}));
+  await connect(strangers[0],otherId,'auth',sign('agent',strangers[0],{exp:undefined}));
+  await connect(mini.ownerEmail,mini.agentId,'ok',sign('agent',mini.ownerEmail,{exp:migration}));
+  await connect(mini.ownerEmail,otherId,'machine');
+  const expiredSession = sign('session',owner,{exp:now-60});
+  assert.equal((await fetch(base+'/auth/me',{headers:{authorization:`Bearer ${expiredSession}`}})).status,401);
   const deniedDraft=await fetch(base+DRAFT_UPLOAD_PATH+'?context=1',{headers:{authorization:`Bearer ${sign('agent',mini.ownerEmail)}`,'x-agent-id':otherId}});
   assert.equal(deniedDraft.status,403);
   const miniDraft=await fetch(base+DRAFT_UPLOAD_PATH+'?context=1',{headers:{authorization:`Bearer ${sign('agent',mini.ownerEmail)}`,'x-agent-id':mini.agentId}});

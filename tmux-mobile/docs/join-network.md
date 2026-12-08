@@ -64,7 +64,9 @@ After approval the connector stores its token at:
 ~/.config/tmux-mobile/agent.json
 ```
 
-Future starts do not need `--login` unless you want to re-authenticate.
+The Connector reuses this credential on future starts without a time limit.
+The Controller checks its access policy on each reconnect. If a legacy
+credential expired before migration, use `--login` once to pair it again.
 
 For an existing checkout:
 
