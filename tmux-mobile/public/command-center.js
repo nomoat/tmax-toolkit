@@ -6,7 +6,7 @@ import { renderCardActionBar } from "./card-action-bar.mjs";
 import { showTerminalShareDialog } from "./terminal-share.js";
 import { syncInputWakeLock } from "./screen-awake.mjs";
 import { conversationUrl } from "./conversation-link.mjs";
-import { createFullResponseLoader } from "./full-response.mjs";
+import { createCardMessageReader, isMessagePreview } from "./full-response.mjs";
 import { addMermaidButtons } from "./mermaid-diagrams.mjs";
 import { createReadScope, createRefreshLoop } from "./view-work.mjs";
 import { buildAgentAppUrl } from "./agent-link.mjs";
@@ -748,7 +748,7 @@ function contextStartAgentMachine(machines = startAgentMachineChoices()) {
 }
 
 const viewReads = createReadScope();
-const completeResponses = createFullResponseLoader(api);
+const readCardMessage = createCardMessageReader(api);
 
 async function api(path, options = {}) {
   const { machineId, mux, headers: inputHeaders, ...requestOptions } = options;
@@ -1831,7 +1831,7 @@ function restoreCommandCenterScrollSoon(snapshot) {
   requestAnimationFrame(() => restoreCommandCenterScroll(snapshot));
 }
 
-function openResponseFullscreen({ label, text, timestamp, format, agent = null }) {
+async function openResponseFullscreen({ label, text, timestamp, format, agent, role }) {
   if (!text || !els.responseFullscreen || !els.responseFullscreenBody) return;
   state.fullscreenAgent = agent || null;
   if (els.responseFullscreenTitle) els.responseFullscreenTitle.textContent = label;
@@ -1841,10 +1841,23 @@ function openResponseFullscreen({ label, text, timestamp, format, agent = null }
   }
   els.responseFullscreenBody.className = "cc-section-text cc-response-fullscreen-body";
   if (format === "markdown") els.responseFullscreenBody.classList.add("is-markdown");
-  els.responseFullscreenBody.innerHTML = renderSectionContent(text, format);
-  addMermaidButtons(els.responseFullscreenBody);
+  const body = els.responseFullscreenBody;
   els.responseFullscreen.hidden = false;
   requestAnimationFrame(() => els.responseFullscreenClose?.focus());
+  if (isMessagePreview(agent, role)) {
+    const loading = document.createElement("p");
+    loading.textContent = "Loading full message…";
+    body.replaceChildren(loading);
+    try {
+      text = await readCardMessage(agent, role);
+      if (loading.parentNode !== body) return;
+    } catch (error) {
+      if (loading.parentNode === body) loading.textContent = error.message;
+      return;
+    }
+  }
+  body.innerHTML = renderSectionContent(text, format);
+  addMermaidButtons(body);
 }
 
 function closeResponseFullscreen() {
@@ -1952,10 +1965,11 @@ function closeAgentTranscript() {
   state.transcriptAgent = null;
 }
 
-function renderSection({ className, label, text, timestamp, expandedKey, format = "plain", fullscreen = false, agent = null, pinnable = false, pinOptions = null }) {
+function renderSection({ className, label, text, timestamp, expandedKey, format = "plain", fullscreen = false, agent = null, pinnable = false, pinOptions = null, cardRole = null }) {
   const wrap = document.createElement("div");
   wrap.className = `cc-section ${className}`;
-  const incomplete = label === "Last response" && Boolean(agent?.fullTextError);
+  const preview = cardRole && isMessagePreview(agent, cardRole);
+  const openMessage = () => openResponseFullscreen({ label, text, timestamp, format, agent, role: cardRole });
   if (state.expanded.has(expandedKey)) wrap.classList.add("is-expanded");
 
   const heading = document.createElement("div");
@@ -1990,10 +2004,8 @@ function renderSection({ className, label, text, timestamp, expandedKey, format 
     fullscreenButton.title = `Open ${label.toLowerCase()} fullscreen`;
     fullscreenButton.setAttribute("aria-label", `Open ${label.toLowerCase()} fullscreen`);
     fullscreenButton.innerHTML = ICONS.fullscreen;
-    fullscreenButton.disabled = !text || incomplete;
-    fullscreenButton.addEventListener("click", () => {
-      openResponseFullscreen({ label, text, timestamp, format, agent });
-    });
+    fullscreenButton.disabled = !text;
+    fullscreenButton.addEventListener("click", openMessage);
     actions.append(fullscreenButton);
   }
 
@@ -2004,8 +2016,18 @@ function renderSection({ className, label, text, timestamp, expandedKey, format 
     pinButton.title = "Pin as artifact";
     pinButton.setAttribute("aria-label", `Pin ${label.toLowerCase()} as a shareable artifact`);
     pinButton.innerHTML = ICONS.pin;
-    pinButton.disabled = !text || incomplete;
-    pinButton.addEventListener("click", () => pinResponseAsArtifact(agent, text, pinOptions || {}));
+    pinButton.disabled = !text;
+    pinButton.addEventListener("click", async () => {
+      pinButton.disabled = true;
+      try {
+        const fullText = preview ? await readCardMessage(agent, cardRole) : text;
+        await pinResponseAsArtifact(agent, fullText, pinOptions || {});
+      } catch (error) {
+        if (!error.silent) showToast(error.message, { tone: "error" });
+      } finally {
+        pinButton.disabled = !text;
+      }
+    });
     actions.append(pinButton);
   }
 
@@ -2015,12 +2037,18 @@ function renderSection({ className, label, text, timestamp, expandedKey, format 
   copyButton.title = `Copy ${label.toLowerCase()}`;
   copyButton.setAttribute("aria-label", `Copy ${label.toLowerCase()}`);
   copyButton.innerHTML = ICONS.copy;
-  copyButton.disabled = !text || incomplete;
+  copyButton.disabled = !text;
   copyButton.addEventListener("click", async () => {
     if (!text) return;
     copyButton.disabled = true;
     try {
-      await copyTextToClipboard(text);
+      if (preview && navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        // Start the clipboard write during the click gesture, including on Safari.
+        const data = readCardMessage(agent, cardRole).then(full => new Blob([full], { type: "text/plain" }));
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+      } else {
+        await copyTextToClipboard(preview ? await readCardMessage(agent, cardRole) : text);
+      }
       copyButton.classList.add("is-copied");
       copyButton.title = "Copied";
       copyButton.setAttribute("aria-label", "Copied");
@@ -2030,13 +2058,14 @@ function renderSection({ className, label, text, timestamp, expandedKey, format 
         copyButton.title = `Copy ${label.toLowerCase()}`;
         copyButton.setAttribute("aria-label", `Copy ${label.toLowerCase()}`);
         copyButton.innerHTML = ICONS.copy;
-        copyButton.disabled = !text || incomplete;
+        copyButton.disabled = !text;
       }, 1200);
-    } catch {
+    } catch (error) {
+      if (!error.silent) showToast(error.message || "Copy failed.", { tone: "error" });
       copyButton.title = "Copy failed";
       window.setTimeout(() => {
         copyButton.title = `Copy ${label.toLowerCase()}`;
-        copyButton.disabled = !text || incomplete;
+        copyButton.disabled = !text;
       }, 1200);
     }
   });
@@ -2062,26 +2091,28 @@ function renderSection({ className, label, text, timestamp, expandedKey, format 
     note.textContent = text ? "Update unavailable · Showing last successful read" : "Update unavailable";
     wrap.append(note);
   }
-  if (agent?.fullTextError && label === "Last response") {
-    const note = document.createElement("button");
-    note.type = "button";
-    note.className = "small-button cc-full-response-error";
-    note.textContent = "Full response unavailable · Retry";
-    note.title = agent.fullTextError;
-    note.addEventListener("click", () => loadAgents({ after: true }));
-    wrap.append(note);
-  }
-
   body.addEventListener("click", (event) => {
     if (className === "assistant") return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("a, button, input, select, textarea")) return;
+    if (preview) {
+      openMessage();
+      return;
+    }
     if (state.expanded.has(expandedKey)) state.expanded.delete(expandedKey);
     else state.expanded.add(expandedKey);
     wrap.classList.toggle("is-expanded");
   });
 
   wrap.append(heading, body);
+  if (preview) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "small-button";
+    more.textContent = cardRole === "assistant" ? "Read full response" : "Read full prompt";
+    more.addEventListener("click", openMessage);
+    wrap.append(more);
+  }
   return wrap;
 }
 
@@ -2967,10 +2998,11 @@ function openSelectedAgent({ newTab = false } = {}) {
 
 function openSelectedResponseFullscreen() {
   const agent = selectedAgentFrom();
-  if (!agent?.lastAssistantText || agent.fullTextError) return false;
+  if (!agent?.lastAssistantText) return false;
   openResponseFullscreen({
     label: "Last response",
     text: agent.lastAssistantText,
+    role: "assistant",
     timestamp: agent.lastAssistantAt,
     format: "markdown",
     agent,
@@ -3687,6 +3719,7 @@ function renderCard(agent) {
       className: "user",
       label: "Last prompt",
       text: agent.lastUserText,
+      cardRole: "user",
       timestamp: agent.lastUserAt,
       expandedKey: `${agentMachineKey(agent)}::${agentMux(agent) || "tmux"}::${agent.windowId}::user`,
       format: "plain",
@@ -3698,6 +3731,7 @@ function renderCard(agent) {
       className: "assistant",
       label: "Last response",
       text: agent.lastAssistantText,
+      cardRole: "assistant",
       timestamp: agent.lastAssistantAt,
       expandedKey: `${agentMachineKey(agent)}::${agentMux(agent) || "tmux"}::${agent.windowId}::assistant`,
       format: "markdown",
@@ -3854,10 +3888,8 @@ function renderAgents() {
 async function loadAgentsAggregate(generation) {
   const priorFingerprint = commandCenterDataFingerprint(state);
   const data = await api("/api/command-center");
-  if (generation !== state.loadGeneration) return;
-  const agents = await completeResponses(Array.isArray(data.agents) ? data.agents : [],
-    () => viewReads.active && generation === state.loadGeneration);
   if (!viewReads.active || generation !== state.loadGeneration) return;
+  const agents = Array.isArray(data.agents) ? data.agents : [];
   const machines = Array.isArray(data.machines)
     ? normalizeMachines(data.machines, agents)
     : machinesFromAgents(agents);
@@ -3886,13 +3918,11 @@ async function loadMachineAgents(machine, generation, { render = true } = {}) {
   if (!key) return;
   try {
     const data = await api("/api/command-center", { machineId: key });
-    if (generation !== state.loadGeneration) return;
+    if (!viewReads.active || generation !== state.loadGeneration) return;
     const machines = Array.isArray(data.machines) ? data.machines : [];
     const returnedMachine = machines[0];
     if (returnedMachine) replaceMachine(returnedMachine);
-    const agents = await completeResponses(Array.isArray(data.agents) ? data.agents : [],
-      () => viewReads.active && generation === state.loadGeneration);
-    if (!viewReads.active || generation !== state.loadGeneration) return;
+    const agents = Array.isArray(data.agents) ? data.agents : [];
     const preserveAgents =
       agents.length === 0 &&
       returnedMachine &&

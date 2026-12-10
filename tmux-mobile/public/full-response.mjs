@@ -1,57 +1,54 @@
-// Old connectors cap each inventory preview at 4096 UTF-8 bytes. A final
-// four-byte character may leave up to three bytes unused at that boundary.
-export function needsFullResponse(agent) {
-  return agent.lastAssistantTruncated || agent.lastUserTruncated ||
-    [agent.lastAssistantText, agent.lastUserText].some(
-      text => new TextEncoder().encode(String(text || "")).length >= 4093,
-    );
+const fields = {
+  user: { text: "lastUserText", at: "lastUserAt", truncated: "lastUserTruncated" },
+  assistant: { text: "lastAssistantText", at: "lastAssistantAt", truncated: "lastAssistantTruncated" },
+};
+const encoder = new TextEncoder();
+
+export function isMessagePreview(agent, role) {
+  const field = fields[role];
+  if (typeof agent[field.truncated] === "boolean") return agent[field.truncated];
+  // Older Connectors cap previews at 4096 bytes, backing off a partial UTF-8 character.
+  const text = agent[field.text] || "";
+  return text.length >= 1365 && encoder.encode(text).length >= 4093;
 }
 
-// One shared, bounded queue across all machines in a list refresh. This runs
-// only as part of that refresh; it never installs a timer or retries itself.
-export function createFullResponseLoader(api, concurrency = 4) {
-  let running = 0;
-  const queue = [];
-  function drain() {
-    while (running < concurrency && queue.length) {
-      const { task, resolve, reject } = queue.shift();
-      running++;
-      Promise.resolve().then(task).then(resolve, reject).finally(() => {
-        running--;
-        drain();
-      });
-    }
-  }
-  function enqueue(task) {
-    return new Promise((resolve, reject) => { queue.push({ task, resolve, reject }); drain(); });
-  }
-  return (agents, isCurrent) => Promise.all(agents.map(agent => {
-    if (!needsFullResponse(agent)) return agent;
-    return enqueue(async () => {
-      if (!isCurrent()) return agent;
-      try {
-        const params = new URLSearchParams({ paneId: agent.paneId, latest: "1" });
-        const { result } = await api(`/api/agent-transcript?${params}`, {
-          machineId: agent.machineId, mux: agent.mux || agent.machineMux || "tmux",
-        });
-        if (!isCurrent()) return agent;
-        if (!result || (agent.agentSessionId && result.sessionId !== agent.agentSessionId)) {
-          throw new Error("Session changed or full response unavailable. Refresh to retry.");
-        }
-        const turns = result.turns || [];
-        const assistant = [...turns].reverse().find(turn => turn.role === "assistant");
-        const user = [...turns].reverse().find(turn => turn.role === "user");
-        if (agent.lastAssistantText && !assistant) throw new Error("Full response unavailable. Refresh to retry.");
-        return {
-          ...agent,
-          ...(assistant ? { lastAssistantText: assistant.text, lastAssistantAt: assistant.t } : {}),
-          ...(user ? { lastUserText: user.text, lastUserAt: user.t } : {}),
-          fullTextError: "",
-        };
-      } catch (error) {
-        if (error.silent || !isCurrent()) return agent;
-        return { ...agent, fullTextError: error.message || "Full response unavailable. Refresh to retry." };
-      }
+export function createCardMessageReader(api) {
+  // Both roles share one latest-turn request. A new inventory row gets a new
+  // cache entry, and discarded snapshots can be collected with their messages.
+  const snapshots = new WeakMap();
+
+  async function readLatest(agent) {
+    const params = new URLSearchParams({ paneId: agent.paneId, latest: "1" });
+    const { result } = await api(`/api/agent-transcript?${params}`, {
+      machineId: agent.machineId, mux: agent.mux || agent.machineMux || "tmux",
     });
-  }));
+    if (!result || (agent.agentSessionId && result.sessionId !== agent.agentSessionId)) {
+      throw new Error("Session changed. Refresh the cards and try again.");
+    }
+    return result.turns || [];
+  }
+
+  return async function readCardMessage(agent, role) {
+    const field = fields[role];
+    const preview = agent[field.text] || "";
+    if (!isMessagePreview(agent, role)) return preview;
+    if (!agent.paneId) throw new Error("No transcript is available for this card.");
+    let request = snapshots.get(agent);
+    if (!request) {
+      request = readLatest(agent);
+      snapshots.set(agent, request);
+    }
+    try {
+      const turns = await request;
+      const turn = turns.findLast(item => item.role === role);
+      if (!turn?.text || !turn.text.startsWith(preview) ||
+          (agent[field.at] && turn.t && agent[field.at] !== turn.t)) {
+        throw new Error("Message changed or unavailable. Refresh the cards and try again.");
+      }
+      return turn.text;
+    } catch (error) {
+      if (snapshots.get(agent) === request) snapshots.delete(agent);
+      throw error;
+    }
+  };
 }

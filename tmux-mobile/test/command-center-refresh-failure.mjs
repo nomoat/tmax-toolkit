@@ -10,7 +10,7 @@ const state = { loadGeneration: 1, agents: [{ machineId: "m", lastAssistantText:
 const context = vm.createContext({ state, viewReads: { active: true },
   machineKey: m => m.id, agentMachineKey: a => a.machineId,
   api: () => new Promise((yes, no) => { resolve = yes; reject = no; }),
-  completeResponses: async a => a, replaceMachine() {}, updateMachineAgentCounts() {},
+  replaceMachine() {}, updateMachineAgentCounts() {},
   replaceAgentsForMachine: (key, agents) => { state.agents = agents; },
   shouldPreserveEmptyInventory: m => ["pending", "stale", "failed"].includes(m.inventoryStatus),
   clearCommandCenterReconnect() {}, loadStatusForMachine: () => "loaded",
