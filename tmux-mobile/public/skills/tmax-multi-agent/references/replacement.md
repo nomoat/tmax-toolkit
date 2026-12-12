@@ -61,8 +61,10 @@ worktree at once. Read-only status inspection can proceed before ownership moves
 ## 3. Launch and verify the replacement
 
 Use `tmax-start-agent` to create a fresh session with one window and a distinct
-name, for example `<project>-api-g2`. Reuse the existing worktree only after the
-old writer is quiescent. Changing machines also requires transferring unfinished
+name, for example `G7k3m9q-w01-api-r2`. Keep the Group ID and worker ID from
+the registry. Transfer ownership of the same `workers/w01.md` status file
+after the old writer is quiescent. Reuse the existing worktree only after that
+handoff. Changing machines also requires transferring unfinished
 files privately and verifying their contents; a Git branch alone omits them.
 
 Use `tmax-config-agent` to verify the effective model and effort against its
@@ -74,6 +76,7 @@ Use `tmax-assign-task` with a handoff such as:
 
 ```text
 Continue the <stream> task previously handled by <old runtime>.
+Group ID, worker ID, group README and status file: <verified IDs and paths>
 Original conversation ID: <actual agent conversation ID>
 Original machine/history address: <verified source>
 Readable history/export: <accessible private path; coverage and any gaps>

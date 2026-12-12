@@ -21,7 +21,9 @@ release, spending and external-message limits also apply to every worker.
 
 This workflow builds on the co-installed `tmax-start-agent`, `tmax-config-agent`
 and `tmax-assign-task` Skills. Read their instructions for launch, model settings
-and task delivery. Any of Codex, Claude Code or Pi can coordinate or work.
+and task delivery. Any of Codex, Claude Code or Pi can coordinate or work. A
+worker on another runtime can follow the same file protocol when it has an
+authorized launch path and can access the group record.
 
 ## Plan a small, visible team
 
@@ -37,9 +39,12 @@ There is no fixed two-worker limit: larger teams use the same session-per-worker
 rules. An example of 100 workers is not a request to launch 100. Scale to useful
 independent work, available machine capacity and the user's budget. Keep tightly
 coupled changes together. Name one integration owner, usually the coordinator.
-State the division briefly to the user and save the plan in the repository's
-existing planning area. Use [the coordination template](references/coordination.md)
-when there is no existing equivalent.
+State the division briefly to the user. Before launching workers, assign a
+Group ID and create the shared record using the
+[group coordination SOP](references/coordination.md). Put the Group ID first
+in each new session and window name. Link to any existing repository plan for
+design and acceptance details. Give each worker its ID and the shared record's
+absolute path or authorized remote address.
 
 For each stream record: task, acceptance checks, owned paths, dependencies,
 agent type, machine, session/window name, exact directory and branch. Honor the
@@ -117,8 +122,9 @@ and concurrency limits; this rule does not authorize purchasing credits.
 
 Use `tmax-assign-task` to deliver one self-contained assignment to the verified
 agent. Use the implementation or testing handoff in the coordination template.
-Include task and contract paths, ownership, dependencies, acceptance criteria,
-allocated resources and the status-file path. Leave integration to the coordinator.
+Include the Group ID, worker ID, group record, task and contract paths,
+ownership, dependencies, acceptance criteria, allocated resources and the
+worker's status-file path. Leave integration to the coordinator.
 Workers must not create further agents unless the user or
 coordinator delegates that authority within the existing task; any further workers
 must follow the same visible-session workflow and join the registry.
@@ -129,10 +135,11 @@ Show the user the session names and assignments once the workers are ready.
 
 ## Monitor and coordinate
 
-Keep a durable registry and per-stream status files. Track observed state
-separately from delivery state: an idle terminal is not proof of completion.
-Workers report the latest commit, completed milestone, static checks, blockers and
-the next dependency they need. The tester reports the exact revision tested and
+The coordinator owns the group registry and each worker owns its status file.
+Workers update their files when they accept an assignment, hit a blocker, commit
+work or hand it off. Write the record before notifying the relevant agent through
+T-MAX. Track observed terminal state separately from task delivery, since an
+idle terminal does not prove completion. The tester reports the exact revision tested and
 its results. The coordinator keeps watching and does integration
 work while they run. Its code edits are limited to integration/conflict fixes and
 shared contracts it owns; delegate feature implementation and substantial rework.
@@ -172,10 +179,10 @@ sending anything. The visible workers continue to belong to the user.
 When quota is exhausted, the runtime fails, or the user requests a change, follow
 [the replacement procedure](references/replacement.md). Preserve the original
 agent conversation ID, history location/export, worktree and uncommitted work
-before stopping it. Quiesce the original writer, start a replacement in a new
-visible session/window, verify its model/effort, then tell it to read that original
-history and reconcile the current code before continuing. Record the predecessor
-and successor IDs. A new Claude conversation cannot natively resume a Codex ID;
+before stopping it. Quiesce the original writer, start a replacement under the
+same Group ID with a new session and window name, and transfer the same worker
+ID and status file. Verify its model and effort, then have it read the original
+history and reconcile the code. Record the predecessor and successor IDs. A new Claude conversation cannot natively resume a Codex ID;
 the handoff transfers readable history and working state across runtimes.
 
 ## Integrate and finish

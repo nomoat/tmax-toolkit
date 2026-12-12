@@ -1,8 +1,8 @@
 {
   "name": "tmax-multi-agent",
   "files": {
-    "references/coordination.md": "e496588c8a31fdac5eb86195c0dbba382657116db8e206a2876f5484a5f6f6f6",
-    "references/replacement.md": "aef67ea0f7ea1ea7bc04b29733b3911bf65e538e5a64555bf2aec02278e9260a",
-    "SKILL.md": "c92a70c043c530176a25759b3f8deb2b18e57438062357084e2398fa46c655bf"
+    "references/coordination.md": "e1b7e3949178921d47b368cdde7751d97358ae07fe1110c2e3fd75f81d1be537",
+    "references/replacement.md": "badf6fac5683ae25b87462b1dfd36ecd8223416988562735f116dab6e17bb2f9",
+    "SKILL.md": "82423970076956625bdb041c671cd93091b7f035868b633e7972b854ca3d00e7"
   }
 }

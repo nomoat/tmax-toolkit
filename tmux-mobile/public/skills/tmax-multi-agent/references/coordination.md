@@ -1,80 +1,157 @@
-# Coordination record
+# T-MAX group coordination SOP
 
-Use the project's existing planning files when possible. The paths below are an
-example, not a required repository layout. Keep this record free of credentials
-and unrelated session transcripts.
+## Create a group
 
-## Team registry — for example `plan/team.md`
+The coordinator creates one Group ID for the task before launching any worker.
+Use `G` followed by six lowercase random characters from
+`23456789abcdefghjkmnpqrstuvwxyz`. Keep the ID when an agent changes or the
+group resumes. Keep completed group records at their original paths so short
+IDs stay reserved.
 
-- Requested outcome and acceptance checks:
-- Repository, target machine and baseline commit:
-- Coordinator session and integration branch:
-- Shared interface owner and integration order:
-- Dedicated test agent, test worktree, target machine and reusable test resources:
-- Verification queue, current candidate commit and test machine availability:
-- Default/replacement runtime choices and any explicit cost/concurrency limit:
+For a group on one machine, run this on that machine. It prints the new ID and
+the absolute path to the shared directory. Directory creation is exclusive,
+so concurrent attempts can retry collisions without reusing an existing group.
 
-| Stream | Task / owned paths | Agent | Machine / session / window / pane IDs | Worktree / branch | Dependencies | Observed state / timestamp |
+```sh
+python3 - <<'PY'
+import os
+import secrets
+from pathlib import Path
+
+os.umask(0o077)
+root = Path.home() / ".local/state/tmax/groups"
+root.mkdir(parents=True, exist_ok=True)
+alphabet = "23456789abcdefghjkmnpqrstuvwxyz"
+while True:
+    group_id = "G" + "".join(secrets.choice(alphabet) for _ in range(6))
+    group = root / group_id
+    try:
+        group.mkdir()
+    except FileExistsError:
+        continue
+    break
+(group / "workers").mkdir()
+(group / "artifacts").mkdir()
+print(group_id, group)
+PY
+```
+
+Use the same name for each new tmux session and its window, with the Group ID
+first so it remains visible in a narrow list. For example:
+
+```text
+G7k3m9q-lead       coordinator
+G7k3m9q-w01-api    API worker
+G7k3m9q-w02-ui     UI worker
+G7k3m9q-test       dedicated test agent
+G7k3m9q-w01-api-r2 replacement for w01
+```
+
+Register an existing coordinator by its current T-MAX identity. New names apply
+to newly created sessions. The prefix is a lookup label. For terminal actions,
+use the verified machine, mux, session, window and pane IDs. Record the
+runtime's conversation ID separately for transcript recovery.
+
+## Set up the shared record
+
+```text
+~/.local/state/tmax/groups/G7k3m9q/
+  README.md         task, decisions and registry, owned by the coordinator
+  workers/w01.md    API status, owned by w01
+  workers/w02.md    UI status, owned by w02
+  workers/test.md   verification queue results, owned by the tester
+  artifacts/w01/    optional outputs, owned by w01
+  artifacts/test/   optional evidence, owned by the tester
+```
+
+The coordinator writes `README.md` and includes:
+
+- Group ID, requested outcome and acceptance criteria. Link to the existing
+  project plan or interface spec if it already records those details.
+- Repository, baseline commit, integration branch, shared interface owner,
+  dependency order and the current group decisions.
+- The registry below, including the actual session and conversation IDs once
+  verified. Record the effective provider, model, reasoning effort and when
+  they were checked. Link to the history address or handoff record.
+- The next candidate commit to test and the resources assigned to testing.
+  Record the fixed simulator or device set, service ports and other shared
+  resources when the task uses them.
+
+| Worker ID | Assignment and owned paths | Depends on | Runtime | Machine / mux / session / window / pane | Worktree and branch | Status file |
 | --- | --- | --- | --- | --- | --- | --- |
-| API | Write business routes and API test cases | chosen runtime | fill after verified launch | absolute path / branch | shared schema | ready, handoff not yet sent |
-| UI | Write screens and component test cases | chosen runtime | fill after verified launch | absolute path / branch | API contract | planned |
-| Testing | Verify integrated candidates serially | chosen runtime | fill after verified launch | test worktree | committed candidate and available test machine | waiting |
+| w01 | API | Shared schema | Codex | Record after launch | Absolute path and branch | workers/w01.md |
+| w02 | UI | w01 API contract | Claude Code | Record after launch | Absolute path and branch | workers/w02.md |
+| test | Verify integrated commits | All workers committed | Chosen runtime | Record after launch | Test worktree | workers/test.md |
 
-Record each stream's ports, database, queue and output prefix if used. Allocate
-only resources the project needs. A smaller team may share a read-only contract;
-a larger one needs explicit ownership of shared files.
+Pass the Group ID, worker ID and absolute paths to the README and status file
+in the first handoff, even when the working directory is a separate Git
+worktree. Resolve paths on the worker's machine. For a group spanning machines,
+pick one private location with a verified read/write method before dispatch:
+for example, the coordinator's directory through authorized SSH or a private
+task system with per-worker records. Pass the host and address explicitly.
+Keep one authoritative copy of each record. Use drive and repository
+permissions appropriate to the task and keep credentials out of the records.
 
-For each worker also record these fields (use a separate table/file if wider):
-- Agent conversation ID, original history address and readable export/checkpoint.
-- Provider, exact model ID, effective reasoning/thinking effort, verified time/source.
-- Current writer, last observed output/time, blockers, and handoff acknowledgment.
-- Predecessor/successor IDs and replacement reason, including superseded windows.
+## Read, write and hand off
+
+- Read the group README and assigned status file before working or resuming.
+  Check the latest decision or dependency record before starting dependent work.
+- One author maintains each file. The coordinator writes group-wide decisions.
+  Workers report requests or proposed shared changes from their own files.
+  Publish whole-file updates using a temporary file in the same directory and
+  an atomic rename. On a task system use its normal update operation.
+- Write at meaningful events such as accepting the task, hitting or clearing a
+  blocker, committing a milestone, completing verification or handing off.
+  After a decision or delivery is recorded, the coordinator notifies the
+  worker who needs it through its verified T-MAX pane.
+- For a replacement, preserve the old conversation and its last checkpoint.
+  Once the previous writer is quiescent, the coordinator updates the registry
+  with the successor, the previous session and the replacement time. The
+  successor takes over the same worker ID and status file. Check the recorded
+  commit and actual worktree before resuming.
+
+Use these fields in a worker's status file. Keep each entry short and link to
+artifacts or commits for evidence.
+
+```text
+Updated (UTC):
+Task and owned paths:
+Status (accepted, working, blocked, or delivered):
+What changed:
+Branch and exact commit, if any:
+Checks actually run and evidence:
+Blocked by / request to coordinator:
+Next step:
+```
+
+The test agent also records the exact tested commit, checks, results and
+evidence. A delivered commit is ready for integration. Verification refers to
+the exact integrated candidate that the tester ran.
 
 ## Implementation or bug-fix handoff
 
 ```text
-Implement <requested outcome> as the <stream> worker.
-Read <repo instructions>, <team contract>, <task/status file> and <relevant spec>.
-Work only in <absolute worktree>, branch <branch>. Own <paths>.
-Shared interfaces belong to <owner>; record cross-stream proposals separately.
-Acceptance criteria for the test agent: <observable behavior and relevant checks>.
-You may write test cases and run quick static checks only. Leave builds, test runs,
-simulators and long-running local services to the dedicated test agent.
-Commit and update <status file> with branch, exact commit, static checks, blockers
-and what the tester should verify.
-Do not merge into the integration branch or start more agents without assignment.
-The user may inspect or continue this T-MAX session directly.
-Report your actual model and effort if visible; the coordinator verifies them
-before implementation. Stop and report if the runtime falls back to a weaker model.
+Group <Group ID>, worker <worker ID>.
+Read <absolute group README>, <status file>, <repo instructions> and <spec>.
+Work in <absolute worktree>, branch <branch>. Own <paths>.
+Deliver <outcome>. Acceptance checks are <observable behavior and checks>.
+Record dependencies or shared interface requests in your status file.
+Write code and run only quick static checks. The dedicated test agent owns
+builds, tests, simulators and long-running services.
+Commit and record the exact commit, checks run and next steps in <status file>.
+Report your effective model and reasoning effort before implementation.
 ```
 
 ## Test agent handoff
 
 ```text
-Verify <exact commit> in <test worktree> against <acceptance criteria>.
-Before the first build or test, wait for the coordinator to confirm that all
-implementation work for the task is complete and committed. Wait for the test
-machine to be free, then run one candidate at a time.
-Use <existing simulator or fixed device set, browser and local test services>.
-Run the required build, test suites and integration or UI checks.
-Record the tested commit, checks, results and evidence in <status file>.
-For a failure, report the reproduction, expected and actual behavior, and logs or
-screenshots. Pause verification while fix workers make changes. Retest the
-next integrated commit when all assigned fixes are complete and queued.
-Release the test resources for the next job.
+Group <Group ID>, worker test.
+Read <absolute group README> and <test status file>.
+Start after all implementation and fixes for this round are committed.
+Verify <exact integrated commit> in <test worktree> against <acceptance checks>.
+Use the assigned reusable simulator or devices and test services. Run one
+candidate at a time after confirming the test machine is free.
+Record the exact commit, results and evidence in <test status file>. For a
+failure, record the reproduction and pause until the coordinator queues a new
+integrated candidate after all fixes are committed.
 ```
-
-## Worker status — for example `plan/lanes/<stream>.md`
-
-- Task and owned paths:
-- Baseline/integrated commit last received:
-- Completed milestone and delivery commit:
-- Static checks actually run by the worker:
-- Test agent's result and evidence for the tested commit:
-- Blocked by / requested interface change:
-- Remaining acceptance checks:
-- Next step / request to coordinator:
-- Conversation ID/history reference; active writer or replacement lineage:
-
-Record failures and unverified behavior explicitly. “Idle”, “committed” and
-“accepted by the coordinator” are different states.
